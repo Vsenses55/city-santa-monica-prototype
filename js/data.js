@@ -59,7 +59,9 @@
   /* Saved trips (this browser only). A trip is a stop pair on a route, not one
      departure, so it stays useful: it always offers the next bus. */
   const TRIPS_KEY = "bbb-saved-trips", MAX_TRIPS = 4;
-  const tripKey = (t) => `${t.r}|${t.from}|${t.to}`;
+  // A two-leg trip (a transfer) carries its first leg in `prev`
+  const legKey = (t) => `${t.r}|${t.from}|${t.to}`;
+  const tripKey = (t) => (t.prev ? legKey(t.prev) + ">" : "") + legKey(t);
   const trips = {
     get() { try { return JSON.parse(localStorage.getItem(TRIPS_KEY)) || []; } catch (e) { return []; } },
     has(t) { return trips.get().some((x) => tripKey(x) === tripKey(t)); },
@@ -67,7 +69,22 @@
     add(t) { return trips.save([t, ...trips.get().filter((x) => tripKey(x) !== tripKey(t))].slice(0, MAX_TRIPS)); },
     remove(t) { return trips.save(trips.get().filter((x) => tripKey(x) !== tripKey(t))); },
   };
-  const tripHref = (t) => `route.html?r=${encodeURIComponent(t.r)}&d=${t.d}&from=${encodeURIComponent(t.from)}&to=${encodeURIComponent(t.to)}`;
+  const legHref = (t) => `route.html?r=${encodeURIComponent(t.r)}&d=${t.d}&from=${encodeURIComponent(t.from)}&to=${encodeURIComponent(t.to)}`;
+  // A two-leg trip opens on its first leg; `then` carries the second so it's one tap away
+  const tripHref = (t) => t.prev
+    ? `${legHref(t.prev)}&then=${encodeURIComponent([t.r, t.d, t.from, t.to].join(","))}`
+    : legHref(t);
+  /* Transfer link: route `short`, arriving from leg 1 = { r, d, from, to, date, dep, arr }.
+     `leg2` (optional) = { d, from, to } restores a saved second leg. */
+  function xferHref(short, leg1, leg2) {
+    const q = new URLSearchParams({ r: short, xr: leg1.r, xd: leg1.d, xf: leg1.from, xs: leg1.to,
+      xdate: ymd(leg1.date), xdep: leg1.dep, xarr: leg1.arr });
+    if (leg2) { q.set("d", leg2.d); q.set("from", leg2.from); if (leg2.to) q.set("to", leg2.to); }
+    return "route.html?" + q.toString();
+  }
+  /* Meters between two stops, and the walk between them (~80 m a minute, at least 1 minute to change buses) */
+  const distM = (a, b) => Math.hypot(a.lat - b.lat, (a.lon - b.lon) * Math.cos(a.lat * Math.PI / 180)) * 111320;
+  const walkMin = (a, b) => Math.max(1, Math.ceil(distM(a, b) / 80));
 
   const addDays = (c, n) => fromDate(new Date(c.y, c.m - 1, c.d + n));
   /* The next bus that serves both stops (in that order): on `date` leaving at or
@@ -99,7 +116,7 @@
     routes: () => getJSON("data/routes.json"),
     route: (short) => getJSON(`data/route-${encodeURIComponent(short)}.json`),
     laParts, today, ymd, weekday, sameDay, fromDate, toDate, addDays, runs, activeServices, fmt, recent,
-    trips, tripKey, tripHref, nextTrip, shortStop,
+    trips, tripKey, tripHref, legHref, xferHref, distM, walkMin, nextTrip, shortStop,
     routeHref: (short) => `route.html?r=${encodeURIComponent(short)}`,
   };
 })();

@@ -20,6 +20,9 @@
   const winOf = (m) => Math.min(5, Math.floor((m >= 1440 ? m - 1440 : m) / 240));
 
   let route, st, map, layers = {};
+  /* Transfers. xfer: you're arriving from another bus (leg 1) and this page plans leg 2.
+     then: this page shows leg 1 of a saved two-leg trip; leg 2 is one tap away. */
+  let xfer = null, then = null;
   const defaults = () => {
     const now = D.laParts();
     return { dir: 0, date: D.today(), win: Math.min(5, Math.floor(now.minutes / 240)), open: null, trip: null, dest: null, showAll: false };
@@ -41,6 +44,15 @@
       .map((t) => ({ trip: t, m: t.t[stopIdx] }))
       .filter((x) => x.m != null && inWindow(x.m, st.win))
       .sort((a, b) => a.m - b.m);
+  }
+
+  // The transfer applies while the open stop is where leg 1 lets you off (or across the street from it)
+  function xferHere() {
+    if (!xfer || st.open == null) return null;
+    const s = dir().stops[st.open];
+    if (D.distM(s, xfer.toStop) > 400) return null;
+    const walk = D.walkMin(xfer.toStop, s);
+    return { walk, ready: xfer.arr + walk, sameDay: D.sameDay(st.date, xfer.date) };
   }
 
   /* ---------- header & filters ---------- */
@@ -191,16 +203,20 @@
     }
     // Default selection: the next departure if viewing today, otherwise the first in range.
     // With a destination chosen, prefer buses that actually reach it.
+    // Transferring: the first bus you can make after leg 1 arrives (plus the walk).
+    const x = xferHere(), early = (m) => !!(x && x.sameDay && m < x.ready);
     if (!st.trip || !deps.some((d) => d.trip === st.trip)) {
       const now = D.laParts().minutes;
       const reaches = (d) => st.dest == null || (d.trip.t[st.dest] != null && d.trip.t[st.dest] >= d.m);
       const pool = deps.filter(reaches).length ? deps.filter(reaches) : deps;
-      const next = isToday() ? pool.find((d) => d.m >= now) : null;
+      const after = x && x.sameDay ? x.ready : isToday() ? now : null;
+      const next = after != null ? pool.find((d) => d.m >= after) : null;
       st.trip = (next || pool[0]).trip;
     }
     // A destination this bus doesn't reach is dropped
     if (st.dest != null && st.trip.t[st.dest] == null) st.dest = null;
-    const chips = deps.map((d) => `<button class="time" type="button" aria-pressed="${d.trip === st.trip}" data-m="${d.m}">${D.fmt(d.m)}</button>`).join("");
+    const chips = deps.map((d) => `<button class="time${early(d.m) ? " is-early" : ""}" type="button" aria-pressed="${d.trip === st.trip}" data-m="${d.m}"${early(d.m) ? ` aria-label="${D.fmt(d.m)}, leaves before your transfer"` : ""}>${D.fmt(d.m)}</button>`).join("");
+    const xnote = x ? `<p class="xfer-note"><span class="badge" aria-hidden="true">${esc(xfer.route.badge)}</span><span>Transfer from ${esc(xfer.route.label)}: you arrive at ${esc(D.shortStop(xfer.toStop.name))} ${x.sameDay ? "" : esc(dayLabel(xfer.date)) + " "}at <strong>${D.fmt(xfer.arr)}</strong>${x.walk > 1 ? ` · about ${x.walk} min walk` : ""}.</span></p>` : "";
     // Where the selected bus goes after this stop
     const stops = dir().stops, t = st.trip.t;
     const after = [];
@@ -209,15 +225,18 @@
     const shown = st.showAll ? after : after.slice(0, PREVIEW_STOPS);
     const rows = shown.map((k) => {
       const s = stops[k], isDest = k === st.dest;
-      const xfer = s.transfers.length ? `<ul class="transfers" aria-label="Transfer routes">${s.transfers.map((r) =>
-        `<li><a class="badge" href="${D.routeHref(r)}" aria-label="Transfer to ${r.startsWith("R") ? "Rapid " + r.slice(1) : "Route " + r}">${esc(r.replace(/^R/, ""))}</a></li>`).join("")}</ul>` : "";
+      // A transfer badge carries this ride (open stop → this stop, on the chosen bus) so the
+      // next route opens at the stop nearest to where you get off
+      const leg1 = { r: route.short, d: st.dir, from: stops[i].id, to: s.id, date: st.date, dep: t[i], arr: t[k] };
+      const xl = s.transfers.length ? `<ul class="transfers" aria-label="Transfer routes">${s.transfers.map((r) =>
+        `<li><a class="badge" href="${D.xferHref(r, leg1)}" aria-label="Transfer to ${r.startsWith("R") ? "Rapid " + r.slice(1) : "Route " + r} at ${esc(s.name)}">${esc(r.replace(/^R/, ""))}</a></li>`).join("")}</ul>` : "";
       // Tapping a next stop makes it the destination (tap again to clear)
-      return `<li class="stop${isDest ? " is-dest" : ""}"><button class="stop-head stop-pick" type="button" data-k="${k}" aria-pressed="${isDest}" aria-label="${esc(s.name)}, arrives ${D.fmt(t[k])}. ${isDest ? "Your destination. Tap to clear" : "Set as destination"}"><span class="name t-body">${esc(s.name)}: #${esc(s.code)}</span><span class="time time-static">${D.fmt(t[k])}</span></button>${xfer}</li>`;
+      return `<li class="stop${isDest ? " is-dest" : ""}"><button class="stop-head stop-pick" type="button" data-k="${k}" aria-pressed="${isDest}" aria-label="${esc(s.name)}, arrives ${D.fmt(t[k])}. ${isDest ? "Your destination. Tap to clear" : "Set as destination"}"><span class="name t-body">${esc(s.name)}: #${esc(s.code)}</span><span class="time time-static">${D.fmt(t[k])}</span></button>${xl}</li>`;
     }).join("");
     const more = after.length > PREVIEW_STOPS
       ? `<button class="link-btn stops-more" type="button">${st.showAll ? "Show fewer stops" : `Show all ${after.length} stops on this trip`}</button>` : "";
     const headsign = st.trip.h ? ` <span class="trip-note">This trip ends at ${esc(st.trip.h)}.</span>` : "";
-    panel.innerHTML = `
+    panel.innerHTML = `${xnote}
       <div class="departures" role="group" aria-label="Departures from ${esc(stops[i].name)}"><div class="row">${chips}</div></div>
       ${after.length ? `<p class="after-label">Next stops for the ${D.fmt(st.trip.t[i])} bus${headsign}${st.dest == null ? ` <span class="pick-hint">Tap your stop to see when you'd arrive.</span>` : ""}</p>
       <ol class="stops" aria-label="Arrival times">${rows}</ol>${more}` : `<p class="empty-msg">This is the last stop for this trip.</p>`}`;
@@ -290,7 +309,7 @@
     for (let j = i + 1; j <= k; j++) if (trip.t[j] != null) count++;
     const dayNote = isToday() ? "" : D.sameDay(st.date, D.addDays(D.today(), 1)) ? "Tomorrow"
       : D.toDate(st.date).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
-    return { from: stops[i], to: stops[k], dep: trip.t[i], arr: trip.t[k], left: st.leftNote, dayNote, count, trip };
+    return { from: stops[i], to: stops[k], dep: trip.t[i], arr: trip.t[k], left: st.leftNote, dayNote, count, trip, x: xferHere() };
   }
   function renderTrip() {
     if (!card) return;
@@ -325,6 +344,7 @@
         <p class="trip-title">${esc(D.shortStop(t.from.name))} <span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(D.shortStop(t.to.name))}</p>
         <p class="trip-when">Departs <strong>${t.dayNote ? `${esc(t.dayNote)} ` : ""}${D.fmt(t.dep)}</strong> · arrives ${D.fmt(t.arr)}</p>
         <p class="trip-meta">${t.count} stop${t.count === 1 ? "" : "s"} · ${t.arr - t.dep} min · scheduled</p>
+        ${xferLine(t)}
         ${t.left ? `<p class="trip-left">${esc(t.left)}</p>` : ""}
       </div>
       <div class="trip-actions">
@@ -333,17 +353,45 @@
           ${closeBtn}
         </div>
         <button class="trip-save" type="button" aria-pressed="${saved}">${saved ? "Saved" : "Save"}</button>
-      </div>`;
+      </div>${thenLine(t)}`;
     syncPeek();
   }
-  // What gets stored for "My Trips": ids (stable across data rebuilds) plus labels for the home page
+  // Leg 2 card: which bus you're coming off, and the wait between them
+  function xferLine(t) {
+    if (!t.x) return "";
+    const wait = t.x.sameDay ? t.dep - xfer.arr : null;
+    return `<p class="trip-xfer"><span class="badge" aria-hidden="true">${esc(xfer.route.badge)}</span><span>After ${esc(xfer.route.label)} arrives ${D.fmt(xfer.arr)}${wait != null ? ` · ${wait} min to transfer` : ""}</span></p>`;
+  }
+  // Leg 1 of a saved two-leg trip: the connecting bus, one tap away
+  function thenLine(t) {
+    if (!isThenLeg(t)) return "";
+    const d2 = then.route.directions[then.d], i2 = d2.stops.findIndex((s) => s.id === then.from), k2 = d2.stops.findIndex((s) => s.id === then.to);
+    if (i2 < 0 || k2 <= i2) return "";
+    const n = D.nextTrip(then.route, then.d, i2, k2, st.date, t.arr + D.walkMin(t.to, d2.stops[i2]));
+    const href = D.xferHref(then.route.short, { r: route.short, d: st.dir, from: t.from.id, to: t.to.id, date: st.date, dep: t.dep, arr: t.arr },
+      { d: then.d, from: then.from, to: then.to });
+    return `<a class="trip-next" href="${href}"><span>Then</span><span class="badge" aria-hidden="true">${esc(then.route.badge)}</span><span class="trip-next-txt">${esc(then.route.label)} from ${esc(D.shortStop(d2.stops[i2].name))}${n && n.dayOffset === 0 ? ` · <strong>${D.fmt(n.dep)}</strong>` : ""}</span><img class="chev" src="assets/icons/chev-left.svg" width="8" height="13" alt=""></a>`;
+  }
+  const isThenLeg = (t) => !!(then && t && then.leg1.from === t.from.id && then.leg1.to === t.to.id && then.leg1.d === st.dir);
+  // What gets stored for "My Trips": ids (stable across data rebuilds) plus labels for the home page.
+  // A transfer is stored as one trip: leg 2, with leg 1 in `prev`.
   let minT;
-  const savedShape = (t) => ({ r: route.short, d: st.dir, from: t.from.id, to: t.to.id,
-    badge: route.badge, label: route.label, fromName: t.from.name, toName: t.to.name, headsign: dir().headsign });
+  const legShape = (r, d, from, to, headsign) => ({ r: r.short, d, from: from.id, to: to.id,
+    badge: r.badge, label: r.label, fromName: from.name, toName: to.name, headsign });
+  const savedShape = (t) => {
+    const here = legShape(route, st.dir, t.from, t.to, dir().headsign);
+    if (t.x) return { ...here, prev: legShape(xfer.route, xfer.d, xfer.fromStop, xfer.toStop, xfer.route.directions[xfer.d].headsign) };
+    if (isThenLeg(t)) {
+      const d2 = then.route.directions[then.d];
+      return { ...legShape(then.route, then.d, d2.stops.find((s) => s.id === then.from), d2.stops.find((s) => s.id === then.to), d2.headsign), prev: here };
+    }
+    return here;
+  };
   if (card) {
     card.addEventListener("click", (e) => {
       const t = tripInfo();
       if (!t) return;
+      if (e.target.closest(".trip-next")) return; // a link: let it open leg 2
       if (e.target.closest(".trip-close")) { st.dest = null; st.cardMin = false; renderPanel(st.open); return; }
       // Pill tapped: show the whole card again
       if (st.cardMin) { st.cardMin = false; renderTrip(); const m = $(".trip-min", card); if (m) m.focus(); return; }
@@ -352,7 +400,9 @@
         const shape = savedShape(t);
         if (D.trips.has(shape)) { D.trips.remove(shape); B.toast && B.toast("Removed from My Trips."); renderTrip(); return; }
         if (!D.trips.add(shape)) { B.toast && B.toast("This browser won't let the site save trips."); return; }
-        B.toast && B.toast("Saved. Find it under My Trips on the home page.");
+        // A saved transfer replaces its first leg saved on its own
+        if (shape.prev) D.trips.remove({ r: shape.prev.r, from: shape.prev.from, to: shape.prev.to });
+        B.toast && B.toast(shape.prev ? "Saved both buses. Find the trip under My Trips on the home page." : "Saved. Find it under My Trips on the home page.");
         renderTrip();
         // Saved: after a moment, shrink to the pill to give the page back
         clearTimeout(minT);
@@ -634,8 +684,40 @@
     const stops = dir().stops, i = stops.findIndex((s) => s.id === from), k = stops.findIndex((s) => s.id === to);
     if (i < 0 || k <= i) { st.dir = 0; return; }
     const n = D.nextTrip(route, st.dir, i, k, D.today(), D.laParts().minutes);
-    st.open = i; st.dest = k; st.picked = true; st.cardMin = true;
+    st.open = i; st.dest = k; st.picked = true; st.cardMin = !q.get("then"); // a two-leg trip shows the card open, with its next bus
     if (n) { st.date = n.date; st.win = winOf(n.dep); st.trip = n.trip; }
+  }
+
+  // Opened from a transfer badge: route.html?r=7&xr=8&xd=0&xf=<stop>&xs=<stop>&xdate=…&xdep=…&xarr=…
+  // (plus d/from/to when it's the saved second leg of a trip)
+  function restoreXfer(r1, q) {
+    const xd = +q.get("xd"), d1 = r1.directions[xd];
+    const fromStop = d1 && d1.stops.find((s) => s.id === q.get("xf")), toStop = d1 && d1.stops.find((s) => s.id === q.get("xs"));
+    const k = q.get("xdate") || "", date = { y: +k.slice(0, 4), m: +k.slice(4, 6), d: +k.slice(6) };
+    if (!fromStop || !toStop || !date.d) return;
+    xfer = { route: r1, d: xd, fromStop, toStop, date, dep: +q.get("xdep"), arr: +q.get("xarr") };
+    let di = null, si = null;
+    const saved = q.get("from") && route.directions[+q.get("d")];
+    if (saved) { di = +q.get("d"); si = saved.stops.findIndex((s) => s.id === q.get("from")); if (si < 0) di = si = null; }
+    if (di == null) {
+      // The stop nearest to where leg 1 lets you off. Across the street there's usually one each way:
+      // prefer the direction that doesn't head back toward where you started.
+      let best = Infinity;
+      route.directions.forEach((dd, a) => dd.stops.forEach((s, b) => {
+        if (b === dd.stops.length - 1) return; // nothing leaves the last stop
+        const back = D.distM(dd.stops[dd.stops.length - 1], fromStop) < D.distM(s, fromStop);
+        const score = D.distM(s, toStop) + (back ? 300 : 0);
+        if (score < best) { best = score; di = a; si = b; }
+      }));
+    }
+    if (di == null) return;
+    st.dir = di; st.open = si; st.picked = true; st.date = date;
+    // Start the Trips filter at the first bus you can make
+    const ready = xfer.arr + D.walkMin(toStop, dir().stops[si]);
+    const first = tripsToday().map((t) => t.t[si]).filter((m) => m != null && m >= ready).sort((a, b) => a - b)[0];
+    st.win = winOf(first != null ? first : ready);
+    const dk = q.get("to") ? dir().stops.findIndex((s) => s.id === q.get("to")) : -1;
+    if (dk > si) st.dest = dk;
   }
 
   function fail(msg) {
@@ -644,7 +726,12 @@
     acc.innerHTML = `<p class="empty-msg">${msg} <a href="index.html">See all routes</a>.</p>`;
   }
 
-  D.route(short).then((r) => {
+  const q0 = new URLSearchParams(location.search);
+  // Second routes this page needs: the bus you transfer from, or the one a saved trip continues on
+  const thenParts = (q0.get("then") || "").split(",");
+  const extra = q0.get("xr") ? D.route(q0.get("xr")).catch(() => null)
+    : thenParts.length === 4 ? D.route(thenParts[0]).catch(() => null) : Promise.resolve(null);
+  Promise.all([D.route(short), extra]).then(([r, r2]) => {
     route = r;
     st = defaults();
     D.recent.add(route.short);
@@ -663,9 +750,15 @@
       B.toast && B.toast("Filters reset to today and the current time.");
     });
     $("#download-csv").addEventListener("click", downloadCSV);
-    restoreTrip();
+    if (q0.get("xr") && r2) restoreXfer(r2, q0);
+    else {
+      restoreTrip();
+      if (r2 && r2.directions[+thenParts[1]]) then = { route: r2, d: +thenParts[1], from: thenParts[2], to: thenParts[3],
+        leg1: { d: +q0.get("d"), from: q0.get("from"), to: q0.get("to") } };
+    }
     initMap();
     update(true);
+    if (st.dest == null && xfer && st.open != null) setTimeout(() => { const b = $(`#acc-b${st.open}`); if (b) b.scrollIntoView({ block: "start" }); }, 200);
     if (st.dest != null) setTimeout(() => { fitTrip(); const b = $(`#acc-b${st.open}`); if (b) b.scrollIntoView({ block: "start" }); }, 200);
   }).catch(() => fail(`We couldn't find a schedule for “${esc(short)}”.`));
 })();

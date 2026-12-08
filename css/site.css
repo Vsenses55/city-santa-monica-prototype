@@ -843,3 +843,27 @@ body.has-trip.trip-collapsed .route-main { padding-bottom: 90px; }
 /* Toasts sit above the trip card, never on top of it */
 body.has-trip .toast { bottom: 156px; }
 body.has-trip.trip-collapsed .toast { bottom: 80px; }
+
+/* =================================================================
+   TRANSFERS: leg 2 planned from where leg 1 lets you off
+   ================================================================= */
+.xfer-note {
+  display: flex; align-items: flex-start; gap: 10px; margin-bottom: 4px; padding: 10px 12px;
+  border-radius: 12px; background: var(--surface-subtle);
+  font-size: var(--small-size); line-height: var(--small-lh); color: var(--type-body);
+}
+.xfer-note strong { color: var(--type-strong); }
+.xfer-note .badge, .trip-xfer .badge, .trip-next .badge { flex: none; margin: 0; min-width: 24px; height: 24px; font-size: 12px; }
+/* Buses that leave before you get there: still tappable, visibly out of reach */
+.time.is-early { opacity: .45; }
+.trip-xfer { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 13px; line-height: 18px; color: var(--type-body); }
+.trip-next {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; margin-top: -4px; padding: 10px 12px; border-radius: 10px;
+  background: var(--surface-subtle); color: var(--type-strong); text-decoration: none; font-size: 13px; line-height: 18px;
+}
+.trip-next:hover { background: var(--interactive-hover-neutral); }
+.trip-next-txt { min-width: 0; flex: 1; }
+.trip-next .chev { flex: none; transform: rotate(180deg); }
+/* My Trips: a transfer shows both route badges, stacked */
+.trip-badges { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.trip-badges .badge { margin: 0; }
