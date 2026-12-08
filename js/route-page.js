@@ -321,6 +321,7 @@
     syncPeek();
     if (!t) return;
     const saved = D.trips.has(savedShape(t));
+    card.classList.remove("is-transfer");
     card.classList.toggle("is-min", !!st.cardMin);
     document.body.classList.toggle("trip-collapsed", !!st.cardMin);
     const closeBtn = `<button class="trip-close" type="button" aria-label="Clear destination"><img src="assets/icons/close.svg" width="14" height="14" alt=""></button>`;
@@ -337,6 +338,23 @@
       syncPeek();
       return;
     }
+    // A transfer: both legs in the same layout, joined by a dashed line; Save sits beside leg 2
+    const legs = transferLegs(t);
+    if (legs) {
+      card.classList.add("is-transfer");
+      card.innerHTML = `
+      <ol class="legs" aria-label="Your trip, 2 buses">${legs.map(legRow).join("")}</ol>
+      <div class="trip-actions">
+        <div class="trip-top">
+          <button class="trip-min" type="button" aria-label="Minimize trip"><img class="chev" src="assets/icons/chev-left.svg" width="8" height="13" alt=""></button>
+          ${closeBtn}
+        </div>
+        <button class="trip-save" type="button" aria-pressed="${saved}" aria-label="${saved ? "Saved: both buses" : "Save both buses"}">${saved ? "Saved" : "Save"}</button>
+      </div>`;
+      syncPeek();
+      return;
+    }
+    card.classList.remove("is-transfer");
     // Same look as a My Trips card on the home page
     card.innerHTML = `
       <span class="badge badge-lg" aria-hidden="true">${esc(route.badge)}</span>
@@ -344,7 +362,6 @@
         <p class="trip-title">${esc(D.shortStop(t.from.name))} <span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(D.shortStop(t.to.name))}</p>
         <p class="trip-when">Departs <strong>${t.dayNote ? `${esc(t.dayNote)} ` : ""}${D.fmt(t.dep)}</strong> · arrives ${D.fmt(t.arr)}</p>
         <p class="trip-meta">${t.count} stop${t.count === 1 ? "" : "s"} · ${t.arr - t.dep} min · scheduled</p>
-        ${xferLine(t)}
         ${t.left ? `<p class="trip-left">${esc(t.left)}</p>` : ""}
       </div>
       <div class="trip-actions">
@@ -353,24 +370,45 @@
           ${closeBtn}
         </div>
         <button class="trip-save" type="button" aria-pressed="${saved}">${saved ? "Saved" : "Save"}</button>
-      </div>${thenLine(t)}`;
+      </div>`;
     syncPeek();
   }
-  // Leg 2 card: which bus you're coming off, and the wait between them
-  function xferLine(t) {
-    if (!t.x) return "";
-    const wait = t.x.sameDay ? t.dep - xfer.arr : null;
-    return `<p class="trip-xfer"><span class="badge" aria-hidden="true">${esc(xfer.route.badge)}</span><span>After ${esc(xfer.route.label)} arrives ${D.fmt(xfer.arr)}${wait != null ? ` · ${wait} min to transfer` : ""}</span></p>`;
+  // Stops ridden between i and k on one bus
+  const ridden = (trip, i, k) => { let n = 0; for (let j = i + 1; j <= k; j++) if (trip.t[j] != null) n++; return n; };
+  // One leg of a transfer card. The leg on this page is plain; the other links to its own page.
+  function legRow(l) {
+    const tag = l.href ? "a" : "div";
+    return `<li class="leg"><${tag} class="leg-row${l.href ? " leg-link" : ""}"${l.href ? ` href="${l.href}" aria-label="Open ${esc(l.label)}: ${esc(D.shortStop(l.from))} to ${esc(D.shortStop(l.to))}"` : ""}>
+        <span class="badge badge-lg" aria-hidden="true">${esc(l.badge)}</span>
+        <span class="trip-body">
+          <span class="trip-title">${esc(D.shortStop(l.from))} <span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(D.shortStop(l.to))}</span>
+          <span class="trip-when">${l.dep != null ? `Departs <strong>${l.dayNote ? esc(l.dayNote) + " " : ""}${D.fmt(l.dep)}</strong> · arrives ${D.fmt(l.arr)}` : "No connecting bus that day"}</span>
+          ${l.dep != null ? `<span class="trip-meta">${l.count} stop${l.count === 1 ? "" : "s"} · ${l.arr - l.dep} min${l.wait != null ? ` · ${l.wait} min wait` : ""}</span>` : ""}
+          ${l.left ? `<span class="trip-left">${esc(l.left)}</span>` : ""}
+        </span></${tag}></li>`;
   }
-  // Leg 1 of a saved two-leg trip: the connecting bus, one tap away
-  function thenLine(t) {
-    if (!isThenLeg(t)) return "";
+  // Both legs of a transfer, in riding order, or null when this isn't one
+  function transferLegs(t) {
+    const here = { badge: route.badge, label: route.label, from: t.from.name, to: t.to.name, dep: t.dep, arr: t.arr,
+      count: t.count, dayNote: t.dayNote, left: t.left };
+    if (t.x) { // this page is leg 2
+      const d1 = xfer.route.directions[xfer.d], i1 = d1.stops.indexOf(xfer.fromStop), k1 = d1.stops.indexOf(xfer.toStop);
+      const tr = d1.trips.find((x) => x.t[i1] === xfer.dep && x.t[k1] === xfer.arr);
+      const first = { badge: xfer.route.badge, label: xfer.route.label, from: xfer.fromStop.name, to: xfer.toStop.name,
+        dep: xfer.dep, arr: xfer.arr, count: tr ? ridden(tr, i1, k1) : k1 - i1, dayNote: t.x.sameDay ? t.dayNote : "",
+        href: D.tripHref(savedShape(t)) };
+      if (t.x.sameDay) here.wait = t.dep - xfer.arr;
+      return [first, here];
+    }
+    if (!isThenLeg(t)) return null; // this page is leg 1 of a saved transfer
     const d2 = then.route.directions[then.d], i2 = d2.stops.findIndex((s) => s.id === then.from), k2 = d2.stops.findIndex((s) => s.id === then.to);
-    if (i2 < 0 || k2 <= i2) return "";
+    if (i2 < 0 || k2 <= i2) return null;
     const n = D.nextTrip(then.route, then.d, i2, k2, st.date, t.arr + D.walkMin(t.to, d2.stops[i2]));
-    const href = D.xferHref(then.route.short, { r: route.short, d: st.dir, from: t.from.id, to: t.to.id, date: st.date, dep: t.dep, arr: t.arr },
-      { d: then.d, from: then.from, to: then.to });
-    return `<a class="trip-next" href="${href}"><span>Then</span><span class="badge" aria-hidden="true">${esc(then.route.badge)}</span><span class="trip-next-txt">${esc(then.route.label)} from ${esc(D.shortStop(d2.stops[i2].name))}${n && n.dayOffset === 0 ? ` · <strong>${D.fmt(n.dep)}</strong>` : ""}</span><img class="chev" src="assets/icons/chev-left.svg" width="8" height="13" alt=""></a>`;
+    const ok = n && n.dayOffset === 0;
+    return [here, { badge: then.route.badge, label: then.route.label, from: d2.stops[i2].name, to: d2.stops[k2].name,
+      dep: ok ? n.dep : null, arr: ok ? n.arr : null, count: ok ? ridden(n.trip, i2, k2) : 0, wait: ok ? n.dep - t.arr : null, dayNote: t.dayNote,
+      href: D.xferHref(then.route.short, { r: route.short, d: st.dir, from: t.from.id, to: t.to.id, date: st.date, dep: t.dep, arr: t.arr },
+        { d: then.d, from: then.from, to: then.to }) }];
   }
   const isThenLeg = (t) => !!(then && t && then.leg1.from === t.from.id && then.leg1.to === t.to.id && then.leg1.d === st.dir);
   // What gets stored for "My Trips": ids (stable across data rebuilds) plus labels for the home page.
@@ -391,7 +429,7 @@
     card.addEventListener("click", (e) => {
       const t = tripInfo();
       if (!t) return;
-      if (e.target.closest(".trip-next")) return; // a link: let it open leg 2
+      if (e.target.closest(".leg-link")) return; // a link: let it open the other leg
       if (e.target.closest(".trip-close")) { st.dest = null; st.cardMin = false; renderPanel(st.open); return; }
       // Pill tapped: show the whole card again
       if (st.cardMin) { st.cardMin = false; renderTrip(); const m = $(".trip-min", card); if (m) m.focus(); return; }

@@ -67,23 +67,34 @@
     });
     Promise.all(saved.map((t) => (t.prev ? twoLeg(t) : oneLeg(t)).catch(() => ({ t, gone: true })))).then((rows) => {
       list.innerHTML = rows.map(({ t, next, next2, gone }, n) => {
+        const remove = `<button class="trip-remove" type="button" data-n="${n}" aria-label="Remove ${esc(t.prev ? t.prev.label + " and " + t.label : t.label)} trip from My Trips"><img src="assets/icons/close.svg" width="12" height="12" alt=""></button>`;
+        // A transfer: both legs in the same layout as the trip card, joined by a dashed line
+        if (t.prev && !gone && next) {
+          const n0 = (day) => `Departs ${day}`;
+          const leg = (badge, from, to, dep, arr, day, wait) => `<span class="leg-row"><span class="badge badge-lg">${esc(badge)}</span>
+            <span class="labels"><span class="t-strong">${esc(D.shortStop(from))} <span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(D.shortStop(to))}</span>
+            <span class="t-small">${dep != null ? `${n0(day)}<strong>${D.fmt(dep)}</strong> · arrives ${D.fmt(arr)}${wait != null ? ` · ${wait} min wait` : ""}` : "No connecting bus that day"}</span></span></span>`;
+          return `<li class="saved-trip is-transfer">
+          <a href="${D.tripHref(t)}" aria-label="${esc(t.prev.label)} then ${esc(t.label)}: ${esc(D.shortStop(t.prev.fromName))} to ${esc(D.shortStop(t.toName))}"><span class="legs">
+            ${leg(t.prev.badge, t.prev.fromName, t.prev.toName, next.dep, next.arr, dayWord(next), null)}
+            ${leg(t.badge, t.fromName, t.toName, next2 ? next2.dep : null, next2 ? next2.arr : null, dayWord(next), next2 ? next2.dep - next.arr : null)}
+          </span></a>
+          ${remove}
+        </li>`;
+        }
         let when;
         if (gone) when = "This trip isn't in the current schedule.";
         else if (!next) when = "No buses between these stops this week.";
-        else if (t.prev) {
-          when = `Next bus <strong>${dayWord(next)}${D.fmt(next.dep)}</strong> · ` + (next2
-            ? `change to ${esc(t.label)} at ${esc(D.shortStop(t.fromName))} ${D.fmt(next2.dep)} · arrives ${D.fmt(next2.arr)}`
-            : `no ${esc(t.label)} connection after it that day`);
-        } else when = `Next bus <strong>${dayWord(next)}${D.fmt(next.dep)}</strong> · arrives ${D.fmt(next.arr)}`;
+        else when = `Next bus <strong>${dayWord(next)}${D.fmt(next.dep)}</strong> · arrives ${D.fmt(next.arr)}`;
         const from = t.prev ? t.prev.fromName : t.fromName;
         const badges = t.prev
           ? `<span class="trip-badges"><span class="badge badge-lg">${esc(t.prev.badge)}</span><span class="badge badge-lg">${esc(t.badge)}</span></span>`
           : `<span class="badge badge-lg">${esc(t.badge)}</span>`;
-        return `<li class="saved-trip${t.prev ? " is-transfer" : ""}">
-          <a href="${D.tripHref(t)}"${t.prev ? ` aria-label="${esc(t.prev.label)} then ${esc(t.label)}: ${esc(D.shortStop(from))} to ${esc(D.shortStop(t.toName))}"` : ""}>${badges}
+        return `<li class="saved-trip">
+          <a href="${D.tripHref(t)}">${badges}
             <span class="labels"><span class="t-strong">${esc(D.shortStop(from))} <span aria-hidden="true">→</span><span class="sr-only">to</span> ${esc(D.shortStop(t.toName))}</span>
             <span class="t-small">${when}</span></span></a>
-          <button class="trip-remove" type="button" data-n="${n}" aria-label="Remove ${esc(t.prev ? t.prev.label + " and " + t.label : t.label)} trip from My Trips"><img src="assets/icons/close.svg" width="12" height="12" alt=""></button>
+          ${remove}
         </li>`;
       }).join("");
     });
